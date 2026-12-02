@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Packet Analyzer</title>
+    <meta name="description" content="Minimal, real-time network packet analyzer and telemetry monitor">
+    
+    <!-- Clean Typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <!-- Top Minimal Navigation -->
+    <header class="navbar">
+        <div class="nav-left">
+            <div class="app-brand">
+                <span class="status-indicator" id="statusPulse"></span>
+                <span class="brand-name">Packet Analyzer</span>
+            </div>
+            <span class="status-text" id="statusLabel">Idle</span>
+            <span class="session-timer" id="uptimeCounter">00:00:00</span>
+        </div>
+
+        <div class="nav-right">
+            <!-- Interface selector -->
+            <div class="select-wrapper">
+                <select id="interfaceSelect" aria-label="Select Network Interface">
+                    <option value="">Detecting interfaces...</option>
+                </select>
+            </div>
+
+            <!-- Start / Stop -->
+            <button class="btn btn-primary" id="startCaptureBtn">Start Capture</button>
+            <button class="btn btn-danger" id="stopCaptureBtn" disabled>Stop</button>
+
+            <div class="btn-divider"></div>
+
+            <button class="btn btn-secondary" id="clearCaptureBtn" title="Clear current packet buffer">Clear</button>
+            <button class="btn btn-secondary" id="exportCsvBtn" title="Download captured packets as CSV">Export CSV</button>
+
+            <!-- Test Simulation Menu -->
+            <div class="dropdown">
+                <button class="btn btn-secondary" id="simMenuBtn">Simulate ▾</button>
+                <div class="dropdown-menu" id="simDropdown">
+                    <button class="dropdown-item" id="simNormalBtn">Normal Traffic (25)</button>
+                    <button class="dropdown-item" id="simScanBtn">Port Scan Attack (25)</button>
+                    <button class="dropdown-item" id="simFloodBtn">SYN Flood Burst (50)</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="container">
+
+        <!-- Minimal Alert Notice (Dynamic) -->
+        <div class="alert-banner hidden" id="threatAlertBanner" role="alert">
+            <div class="alert-content">
+                <span class="alert-dot"></span>
+                <span class="alert-title" id="threatBannerTitle">Threat Detected</span>
+                <span class="alert-desc" id="threatBannerDetail">Suspicious traffic pattern identified.</span>
+            </div>
+            <button class="alert-close" id="threatBannerDismiss" aria-label="Dismiss">&times;</button>
+        </div>
+
+        <!-- 4 Minimal Metric Cards -->
+        <section class="stats-row">
+            <div class="stat-card">
+                <span class="stat-label">Packets Captured</span>
+                <div class="stat-val font-mono" id="statTotalPackets">0</div>
+                <span class="stat-sub" id="statPacketsSub">0 in buffer</span>
+            </div>
+
+            <div class="stat-card">
+                <span class="stat-label">Data Volume</span>
+                <div class="stat-val font-mono" id="statTotalVolume">0 B</div>
+                <span class="stat-sub" id="statVolumeSub">Total bytes</span>
+            </div>
+
+            <div class="stat-card">
+                <span class="stat-label">Throughput</span>
+                <div class="stat-val font-mono" id="statPps">0.0 <span class="unit">pps</span></div>
+                <span class="stat-sub">Packets per sec</span>
+            </div>
+
+            <div class="stat-card" id="alertCard">
+                <span class="stat-label">Anomalies</span>
+                <div class="stat-val font-mono" id="statTotalAlerts">0</div>
+                <span class="stat-sub text-muted" id="statAlertsSub">None detected</span>
+            </div>
+        </section>
+
+        <!-- Charts Row -->
+        <section class="charts-row">
+            <div class="chart-card">
+                <div class="chart-header">
+                    <span class="chart-title">Protocol Distribution</span>
+                    <span class="chart-sub">By packet count</span>
+                </div>
+                <div class="chart-body">
+                    <canvas id="protocolChart"></canvas>
+                </div>
+            </div>
+
+            <div class="chart-card">
+                <div class="chart-header">
+                    <span class="chart-title">Traffic Rate</span>
+                    <span class="chart-sub">Packets per second</span>
+                </div>
+                <div class="chart-body">
+                    <canvas id="timelineChart"></canvas>
+                </div>
+            </div>
+
+            <div class="chart-card top-talkers">
+                <div class="chart-header">
+                    <span class="chart-title">Top Sources</span>
+                    <span class="chart-sub">By packet count</span>
+                </div>
+                <ul class="talker-list" id="topSourcesList">
+                    <li class="talker-empty">No traffic yet</li>
+                </ul>
+            </div>
+        </section>
+
+        <!-- Threat Log (if any alerts) -->
+        <section class="threat-log-card hidden" id="threatLogCard">
+            <div class="threat-log-header">
+                <span class="threat-log-title">Security Incidents</span>
+                <span class="threat-count font-mono" id="threatCountBadge">0</span>
+            </div>
+            <div class="threat-list" id="threatList"></div>
+        </section>
+
+        <!-- Controls & Filter Bar -->
+        <section class="filter-bar">
+            <div class="search-box">
+                <span class="search-icon">🔍</span>
+                <input type="text" id="packetSearchInput" placeholder="Filter by IP, port, protocol, or info..." aria-label="Filter packets">
+            </div>
+
+            <div class="filter-pills" id="filterPills">
+                <button class="pill active" data-filter="all">All</button>
+                <button class="pill" data-filter="tcp">TCP</button>
+                <button class="pill" data-filter="udp">UDP</button>
+                <button class="pill" data-filter="dns">DNS</button>
+                <button class="pill" data-filter="https">HTTPS</button>
+                <button class="pill" data-filter="icmp">ICMP</button>
+            </div>
+
+            <div class="filter-right">
+                <input type="text" id="customBpfInput" class="bpf-input font-mono" placeholder="BPF filter (e.g. port 80)">
+                <label class="toggle-wrap">
+                    <input type="checkbox" id="autoScrollToggle" checked>
+                    <span class="toggle-slider"></span>
+                    <span class="toggle-text">Auto-scroll</span>
+                </label>
+                <span class="counter-text font-mono" id="feedCounter">0 packets</span>
+            </div>
+        </section>
+
+        <!-- Packet Stream Table -->
+        <section class="table-container">
+            <div class="table-scroll" id="tableScrollWrap">
+                <table class="packet-table" id="packetsTable">
+                    <thead>
+                        <tr>
+                            <th class="w-id">#</th>
+                            <th class="w-time">Time</th>
+                            <th class="w-proto">Protocol</th>
+                            <th class="w-ip">Source</th>
+                            <th class="w-arr"></th>
+                            <th class="w-ip">Destination</th>
+                            <th class="w-len">Length</th>
+                            <th class="w-info">Info</th>
+                            <th class="w-btn"></th>
+                        </tr>
+                    </thead>
+                    <tbody id="packetsTableBody" class="font-mono">
+                        <tr class="empty-row">
+                            <td colspan="9">
+                                <div class="empty-state">
+                                    <p class="empty-title">No packets captured</p>
+                                    <p class="empty-desc">Click <strong>Start Capture</strong> or choose <strong>Simulate</strong> to view traffic.</p>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Clean Minimal Packet Detail Modal -->
+    <div class="modal-overlay hidden" id="packetModalBackdrop">
+        <div class="modal-card" id="packetInspectorModal" role="dialog" aria-modal="true">
+            <div class="modal-header">
+                <div class="modal-header-left">
+                    <span class="modal-id font-mono" id="modalPacketId">#0000</span>
+                    <span class="modal-proto" id="modalProtoBadge">TCP</span>
+                    <span class="modal-title">Packet Details</span>
+                </div>
+                <button class="modal-close-btn" id="modalCloseBtn">&times;</button>
+            </div>
+
+            <div class="modal-body">
+                <!-- Meta summary -->
+                <div class="meta-grid font-mono">
+                    <div class="meta-item">
+                        <span class="meta-label">Time</span>
+                        <span class="meta-value" id="mTime">-</span>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">Length</span>
+                        <span class="meta-value" id="mLength">-</span>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">IP Version</span>
+                        <span class="meta-value" id="mIpVer">-</span>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">TTL</span>
+                        <span class="meta-value" id="mTtl">-</span>
+                    </div>
+                </div>
+
+                <!-- Addresses & Ports -->
+                <div class="detail-section">
+                    <h3 class="section-title">Network &amp; Transport</h3>
+                    <div class="kv-grid font-mono">
+                        <div class="kv-row">
+                            <span class="kv-key">Source</span>
+                            <span class="kv-val" id="mSrcIp">-</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">Destination</span>
+                            <span class="kv-val" id="mDstIp">-</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">Source Port</span>
+                            <span class="kv-val" id="mSrcPort">-</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">Destination Port</span>
+                            <span class="kv-val" id="mDstPort">-</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">Flags</span>
+                            <span class="kv-val" id="mFlags">-</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">SYN Scan</span>
+                            <span class="kv-val" id="mSynFlag">-</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Decoded Info -->
+                <div class="detail-section">
+                    <h3 class="section-title">Summary</h3>
+                    <div class="info-box font-mono" id="mInfoDetail">-</div>
+                </div>
+
+                <!-- Hex / ASCII Payload -->
+                <div class="detail-section">
+                    <h3 class="section-title">Payload (Hex &amp; ASCII)</h3>
+                    <div class="hex-box font-mono">
+                        <pre id="mHexDump">-</pre>
+                        <pre id="mAsciiDump" class="ascii-col">-</pre>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="copyJsonBtn">Copy JSON</button>
+                <button class="btn btn-secondary" id="modalDismissBtn">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Minimal Script -->
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
